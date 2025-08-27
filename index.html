@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ケアマネ検索（完全一致条件のみ表示）</title>
+<style>
+  :root { --gap: 12px; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif; margin: 0; color: #222; }
+  header { padding: 20px; border-bottom: 1px solid #eee; }
+  header h1 { margin: 0 0 6px; font-size: 18px; }
+  header p { margin: 0; color: #666; font-size: 13px; }
+  main { padding: 18px; max-width: 1000px; margin: 0 auto; }
+  .panel { background: #fafafa; border: 1px solid #eee; border-radius: 12px; padding: 14px; margin-bottom: 16px; }
+  .row { display: grid; grid-template-columns: 1fr; gap: var(--gap); }
+  @media (min-width: 720px) { .row { grid-template-columns: 2fr 1fr; } }
+  .tags { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; background: #fff; border: 1px solid #ddd; border-radius: 999px; cursor: pointer; user-select: none; }
+  .tag input { transform: scale(1.1); }
+  .filters { display: grid; grid-template-columns: 1fr; gap: var(--gap); }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button { border: 1px solid #ddd; background: #fff; padding: 8px 12px; border-radius: 10px; cursor: pointer; }
+  button:hover { background: #f3f3f3; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 10px; border-bottom: 1px solid #eee; text-align: left; vertical-align: top; }
+  thead th { font-size: 12px; color: #666; border-bottom: 1px solid #ddd; }
+  .badge { font-size: 11px; background: #eef3ff; border: 1px solid #dbe6ff; color: #224488; padding: 2px 8px; border-radius: 999px; display: inline-block; margin-right: 6px; }
+  .muted { color: #777; font-size: 12px; }
+  .empty { padding: 22px; text-align: center; color: #777; }
+  @media (max-width: 600px) {
+    .tags {
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+    .tag {
+      min-width: 110px;
+      flex: 0 0 auto;
+    }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>ケアマネ検索（条件完全一致）</h1>
+  <p>選択した条件すべてに当てはまるケアマネのみ表示されます。所属居宅・電話・地域も表示。</p>
+</header>
+
+<main>
+  <!-- 条件パネル -->
+  <section class="panel row">
+    <div>
+      <div class="muted" style="margin-bottom:8px;">希望条件を選択（複数可）</div>
+      <div id="tag-container" class="tags"></div>
+      <div class="controls" style="margin-top:10px;">
+        <button id="clear-tags" type="button">条件を全てクリア</button>
+      </div>
+    </div>
+    <div class="filters">
+      <div>
+        <label class="muted" for="regionFilter">地域で絞り込み（任意・部分一致）</label>
+        <input id="regionFilter" type="text" placeholder="例）熊谷市" autocomplete="on" />
+      </div>
+    </div>
+  </section>
+
+  <!-- 結果パネル -->
+  <section class="panel">
+    <div class="controls" style="justify-content: space-between; margin-bottom: 10px;">
+      <div class="muted"><span class="count" id="resultCount">0</span> 件ヒット</div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>居宅名</th>
+          <th>ケアマネ名</th>
+          <th>居宅電話</th>
+          <th>地域</th>
+          <th>一致条件</th>
+        </tr>
+      </thead>
+      <tbody id="resultBody">
+        <tr><td colspan="5" class="empty">希望条件を選択すると結果が表示されます。</td></tr>
+      </tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+// データ
+const offices = [
+  { officeId: "o1", name: "A居宅", phone: "03-1234-5678", region: "板橋区" },
+  { officeId: "o2", name: "B居宅", phone: "048-111-2222", region: "熊谷市" },
+  { officeId: "o3", name: "C居宅", phone: "027-555-6666", region: "高崎市" },
+];
+
+const careManagers = [
+  { cmId: "c1", name: "佐藤", officeId: "o1", tags: ["認知症", "医療連携"] },
+  { cmId: "c2", name: "鈴木", officeId: "o2", tags: ["独居支援", "家族支援"] },
+  { cmId: "c3", name: "田中", officeId: "o2", tags: ["リハビリ", "在宅生活支援"] },
+  { cmId: "c4", name: "高橋", officeId: "o3", tags: ["認知症", "家族支援", "リハビリ"] },
+];
+
+const TAG_CANDIDATES = ["認知症", "医療連携", "独居支援", "家族支援", "リハビリ", "在宅生活支援"];
+
+const byId = id => document.getElementById(id);
+const officeMap = new Map(offices.map(o => [o.officeId, o]));
+
+// タグUI生成
+const tagContainer = byId("tag-container");
+TAG_CANDIDATES.forEach(tag => {
+  const label = document.createElement("label");
+  label.className = "tag";
+  label.innerHTML = `<input type="checkbox" class="tag-cb" value="${tag}"> ${tag}`;
+  tagContainer.appendChild(label);
+});
+
+const cbAll = () => Array.from(document.querySelectorAll(".tag-cb"));
+const regionInput = byId("regionFilter");
+const resultBody = byId("resultBody");
+const resultCount = byId("resultCount");
+
+// イベント
+tagContainer.addEventListener("change", update);
+regionInput.addEventListener("input", update);
+byId("clear-tags").addEventListener("click", () => { cbAll().forEach(c => c.checked = false); update(); });
+
+// 選択タグ取得
+function selectedTags() {
+  return cbAll().filter(c => c.checked).map(c => c.value);
+}
+
+// 更新
+function update() {
+  const selected = selectedTags();
+  const regionQuery = (regionInput.value || "").trim().toLowerCase();
+
+  if (selected.length === 0) {
+    resultBody.innerHTML = `<tr><td colspan="5" class="empty">希望条件を選択してください。</td></tr>`;
+    resultCount.textContent = 0;
+    return;
+  }
+
+  let matched = careManagers.map(cm => {
+    const office = officeMap.get(cm.officeId);
+    const isMatch = selected.every(tag => cm.tags.includes(tag));
+    return isMatch ? {
+      officeName: office?.name || "",
+      cmName: cm.name,
+      phone: office?.phone || "",
+      region: office?.region || "",
+      allTags: cm.tags
+    } : null;
+  }).filter(r => r);
+
+  if (regionQuery) {
+    matched = matched.filter(r => r.region.toLowerCase().includes(regionQuery));
+  }
+
+  matched.sort((a, b) => a.officeName.localeCompare(b.officeName, "ja"));
+
+  resultBody.innerHTML = "";
+  resultCount.textContent = matched.length;
+
+  if (matched.length === 0) {
+    resultBody.innerHTML = `<tr><td colspan="5" class="empty">該当する結果はありません。条件を変更してください。</td></tr>`;
+    return;
+  }
+
+  matched.forEach(r => {
+    const tagsHtml = r.allTags.map(t => `<span class="badge">${t}</span>`).join("");
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${r.officeName}</td>
+      <td>${r.cmName}</td>
+      <td><a href="tel:${r.phone.replace(/-/g,'')}" title="電話をかける">${r.phone}</a></td>
+      <td>${r.region}</td>
+      <td>${tagsHtml}</td>
+    `;
+    resultBody.appendChild(tr);
+  });
+}
+
+// 初期表示
+update();
+</script>
+
+</body>
+</html>
